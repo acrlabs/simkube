@@ -39,10 +39,8 @@ pub fn process_trace(
 ) -> anyhow::Result<Vec<TraceEvent>> {
     let mut new_events = Vec::with_capacity(trace.events.len());
 
-    // To resolve JSON pointers we need things as json::Value objects; it's more
-    // efficient to serialize all the events once than it is to do it in the loop
     for evt in trace.events.iter() {
-        let new_event = process_event(commands, evt)?;
+        let new_event = process_event(commands, evt, &trace.config)?;
 
         // Only add the event if it actually does anything
         if !new_event.is_empty() {
