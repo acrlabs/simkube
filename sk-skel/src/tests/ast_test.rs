@@ -17,6 +17,7 @@ use crate::ast::{
     VarDef,
     parse_delete_command,
     parse_modify_command,
+    parse_muddle_command,
     parse_remove_command,
     parse_resource_conditional,
     parse_resource_path,
@@ -65,6 +66,20 @@ fn test_parse_remove_command() {
         .unwrap()
         .into_inner();
     assert_ok_eq_x!(&parse_remove_command(cmd, 1234), &expected);
+}
+
+#[rstest]
+fn test_parse_muddle_command() {
+    let expected = Command {
+        trace_selector: TraceSelector::All,
+        action: CommandAction::Muddle("/metadata/labels".into()),
+    };
+    let cmd = SkelParser::parse(Rule::command, "muddle(metadata.labels)")
+        .unwrap()
+        .next()
+        .unwrap()
+        .into_inner();
+    assert_ok_eq_x!(&parse_muddle_command(cmd, 1234), &expected);
 }
 
 #[rstest]

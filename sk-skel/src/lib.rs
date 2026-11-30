@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 mod ast;
 mod context;
 mod engine;
@@ -17,7 +20,10 @@ use crate::ast::{
     Command,
     parse_command,
 };
-pub use crate::engine::process_event;
+pub use crate::engine::{
+    TraceEvalState,
+    process_event,
+};
 
 pub mod metric_names {
     pub const EVENT_MATCHED_COUNTER: &str = "trace_events_matched";
@@ -30,31 +36,6 @@ pub mod metric_names {
 #[grammar = "src/skel.pest"]
 struct SkelParser;
 
-// SKEL execution function
-// takes a parsed set of skel commands and runs them against a trace
-pub fn process_trace(
-    trace: &Trace,
-    commands: &[Command],
-    event_counter: Option<Arc<AtomicUsize>>,
-) -> anyhow::Result<Vec<TraceEvent>> {
-    let mut new_events = Vec::with_capacity(trace.events.len());
-
-    // To resolve JSON pointers we need things as json::Value objects; it's more
-    // efficient to serialize all the events once than it is to do it in the loop
-    for evt in trace.events.iter() {
-        let new_event = process_event(commands, evt)?;
-
-        // Only add the event if it actually does anything
-        if !new_event.is_empty() {
-            new_events.push(new_event);
-        }
-        if let Some(ref c) = event_counter {
-            c.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    Ok(new_events)
-}
 /// Parses the contents of a SKEL file into the SKEL AST and applies the commands to a trace;
 /// progress is communicated through the event counter.
 pub async fn apply_skel(
@@ -85,5 +66,29 @@ pub fn parse_skel_commands(skel_str: &str, start_ts: i64) -> anyhow::Result<Vec<
     .collect::<Result<Vec<_>, anyhow::Error>>()
 }
 
-#[cfg(test)]
-mod tests;
+/// SKEL execution function, takes a parsed list of SKEL commands and executes
+/// them against the given trace
+pub fn process_trace(
+    trace: &Trace,
+    commands: &[Command],
+    event_counter: Option<Arc<AtomicUsize>>,
+) -> anyhow::Result<Vec<TraceEvent>> {
+    let mut new_events = Vec::with_capacity(trace.events.len());
+    let mut state = TraceEvalState::new();
+
+    // To resolve JSON pointers we need things as json::Value objects; it's more
+    // efficient to serialize all the events once than it is to do it in the loop
+    for evt in trace.events.iter() {
+        let new_event = process_event(commands, &mut state, evt)?;
+
+        // Only add the event if it actually does anything
+        if !new_event.is_empty() {
+            new_events.push(new_event);
+        }
+        if let Some(ref c) = event_counter {
+            c.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    Ok(new_events)
+}

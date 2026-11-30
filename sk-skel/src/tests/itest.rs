@@ -567,9 +567,9 @@ async fn test_remove_command(#[case] cmd_str: &str, #[case] evt: TraceEvent, #[c
 )]
 fn test_delete_command(#[case] cmd_str: &str, #[case] evts: Vec<TraceEvent>, #[case] expected: Vec<TraceEvent>) {
     let trace = Trace::new_with_events(evts);
-    let mut skel = SkelParser::parse(Rule::skel, &cmd_str).unwrap();
+    let mut skel = SkelParser::parse(Rule::skel, cmd_str).unwrap();
     let cmd = parse_command(skel.next().unwrap(), 1234).unwrap();
-    let res = process_trace(&trace, &vec![cmd], None).unwrap();
+    let res = process_trace(&trace, &[cmd], None).unwrap();
     assert_eq!(res, expected);
 }
 
@@ -738,8 +738,8 @@ fn test_delete_command(#[case] cmd_str: &str, #[case] evts: Vec<TraceEvent>, #[c
     },
 )]
 fn test_modify_command(#[case] cmd_str: &str, #[case] evt: TraceEvent, #[case] expected: TraceEvent) {
-    let mut skel = SkelParser::parse(Rule::skel, &cmd_str).unwrap();
+    let mut skel = SkelParser::parse(Rule::skel, cmd_str).unwrap();
     let cmd = parse_command(skel.next().unwrap(), 1234).unwrap();
-    let res = process_event(&[cmd], &evt).unwrap();
+    let res = process_event(&[cmd], &mut TraceEvalState::default(), &evt).unwrap();
     assert_eq!(res, expected);
 }

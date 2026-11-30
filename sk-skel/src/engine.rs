@@ -1,3 +1,9 @@
+use std::collections::{
+    HashMap,
+    HashSet,
+};
+use std::sync::Arc;
+
 use anyhow::bail;
 use json_patch_ext::Index;
 use json_patch_ext::prelude::*;
@@ -21,26 +27,88 @@ use crate::metric_names::*;
 
 type TraceObject = Value;
 
-// apples the list of SKEL commands to a single trace event, serializes and deserializes the event
-// to do this
-pub fn process_event(cmds: &[Command], evt: &TraceEvent) -> anyhow::Result<TraceEvent> {
-    let ts = evt.ts;
+/// holds all the mutable global state for a trace eval
+pub struct TraceEvalState {
+    muddle_state: MuddleState,
+}
+impl TraceEvalState {
+    pub fn new() -> Self {
+        Self { muddle_state: MuddleState::new() }
+    }
+}
+
+impl Default for TraceEvalState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+/// holds the trace scoped state required to keep muddle results consistent
+pub(super) struct MuddleState {
+    pub(super) mappings: HashMap<String, String>,
+    /// stores all the values we have generated already so we don't map two different keys to the
+    /// same value used for fast lookups
+    pub(super) seen: HashSet<String>,
+    // This is kind of annoying, ideally we'd just store the name generator directly,
+    // but this struct needs to be `Send`, because store.rs calls process
+    // event in a [`tokio::spawn`] context and we can't hardcode it because we need to mock the naming for tests
+    pub(super) name_generator: Arc<dyn Fn() -> String + Send + Sync>,
+}
+impl MuddleState {
+    pub(super) fn new() -> Self {
+        Self {
+            mappings: HashMap::new(),
+            seen: HashSet::new(),
+            name_generator: Arc::new(|| {
+                names::Generator::with_naming(names::Name::Plain)
+                    .next()
+                    .expect("name generator iter is inexaustable")
+            }),
+        }
+    }
+
+    /// Generates a new unseen random name for a given key
+    /// the name will be of the format `sk-muddled-{ADJECTIVE}-{NOUN}-{NUMBER}`
+    fn name_for(&mut self, key: &str) -> String {
+        if let Some(name) = self.mappings.get(key) {
+            name.clone()
+        } else {
+            let seen = &self.seen;
+            let mut index = 0;
+            let basename = (self.name_generator)();
+            let name = loop {
+                let candidate = if index == 0 {
+                    format!("sk-muddled-{basename}")
+                } else {
+                    format!("sk-muddled-{basename}-{index}")
+                };
+                if !seen.contains(&candidate) {
+                    break candidate;
+                }
+                index += 1;
+            };
+            self.mappings.insert(key.to_string(), name.clone());
+            self.seen.insert(name.clone());
+            name.clone()
+        }
+    }
+}
+
+
+// evaluates a command list against a given event
+// part of the primary SKEL Loop
+pub fn process_event(cmds: &[Command], state: &mut TraceEvalState, evt: &TraceEvent) -> anyhow::Result<TraceEvent> {
     let mut deleted = serde_json::to_value(&evt.deleted_objs)?;
     let mut applied = serde_json::to_value(&evt.applied_objs)?;
-    let applied_arr = applied.as_array_mut().expect("It was just an array so it should still be");
-    let deleted_arr = deleted.as_array_mut().expect("It was just an array so it should still be");
-    // since we operate object wise there is an argument for serdeing on the object level
-    // it should be perf tested as that's the largest argument for/against it
-    for objects in [&mut *applied_arr, &mut *deleted_arr] {
+    for objects in [&mut *applied.as_array_mut().unwrap(), &mut *deleted.as_array_mut().unwrap()] {
         for cmd in cmds {
             for obj in objects.iter_mut() {
-                process_object_record(cmd, &mut *obj, ts)?;
+                process_object_record(cmd, &mut *obj, &mut *state, evt.ts)?;
             }
             objects.retain(|o| !o.is_null());
         }
     }
     let new_event = TraceEvent {
-        ts,
+        ts: evt.ts,
         applied_objs: serde_json::from_value(applied)?,
         deleted_objs: serde_json::from_value(deleted)?,
     };
@@ -52,7 +120,7 @@ pub fn process_event(cmds: &[Command], evt: &TraceEvent) -> anyhow::Result<Trace
 /// this takes one of those object records and applies the associated command to it
 /// to be clear this *does not* process a full trace event
 /// but instead the objects within each trace event
-fn process_object_record(cmd: &Command, obj: &mut TraceObject, evt_ts: i64) -> EmptyResult {
+fn process_object_record(cmd: &Command, obj: &mut TraceObject, state: &mut TraceEvalState, evt_ts: i64) -> EmptyResult {
     let mut ctx = MatchContext::new(obj);
     let matched_counter = counter!(EVENT_MATCHED_COUNTER);
     if trace_matches(&cmd.trace_selector, evt_ts, &mut ctx)? {
@@ -62,11 +130,45 @@ fn process_object_record(cmd: &Command, obj: &mut TraceObject, evt_ts: i64) -> E
                 process_modify_event_obj(&mut ctx, target_path, asigned_value)?
             },
             CommandAction::Remove(target_path) => process_remove_event_obj(&mut ctx, target_path)?,
+            CommandAction::Muddle(target_path) => {
+                process_muddle_event_obj(&mut ctx, &mut state.muddle_state, target_path)?
+            },
             // If the trace selector matches we can just null out the object no need to do anything
             CommandAction::Delete => *obj = Value::Null,
         }
     }
 
+    Ok(())
+}
+
+/// Applies the muddle operation to an object
+/// This involved taking every pointer passed in,
+/// and obfuscating its name, based on the old identity
+/// in other words it renames each key to a meaningless name based on the hash of the key
+pub(super) fn process_muddle_event_obj<'a, 'b: 'a>(
+    ctx: &'a mut MatchContext<'a>,
+    muddle_state: &mut MuddleState,
+    ptr_str: &str,
+) -> EmptyResult {
+    let modified_counter = counter!(RESOURCE_MODIFIED_COUNTER);
+    // We must rename leaves first otherwise we risk invalidating an unchanged ptr
+    let mut reified_ptrs = reify_pointers(ptr_str, ctx)?;
+    // pointers sorted by longest first, this insures we don't mess with child
+    reified_ptrs.sort_unstable_by_key(|p| std::cmp::Reverse(p.as_str().chars().filter(|&c| c == '/').count()));
+    let sorted_ptrs = reified_ptrs;
+    let modified_count = sorted_ptrs.len();
+    for ptr in sorted_ptrs {
+        // This is slightly inefficient, since we resolve the pointer twice, but I don't
+        // think it's a huge deal right now.
+        match ptr.resolve_mut(ctx.obj) {
+            Ok(val) => match val {
+                Value::String(str) => *str = muddle_state.name_for(str.as_str()),
+                other => bail!("Muddle Expected string got {other:?}"),
+            },
+            Err(e) => bail!(e),
+        };
+    }
+    modified_counter.increment(modified_count as u64);
     Ok(())
 }
 

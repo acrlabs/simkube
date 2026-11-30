@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::Rule;
 use crate::errors::SkelError;
 
+/// String
 type TargetPath = String;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +66,7 @@ pub(super) enum CommandAction {
     Delete,
     Modify(TargetPath, Rhs),
     Remove(TargetPath),
+    Muddle(TargetPath),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -81,6 +83,7 @@ pub(super) fn parse_command(cmd: Pair<Rule>, trace_start_ts: i64) -> anyhow::Res
         Rule::delete_cmd => parse_delete_command(args, trace_start_ts)?,
         Rule::modify_cmd => parse_modify_command(args, trace_start_ts)?,
         Rule::remove_cmd => parse_remove_command(args, trace_start_ts)?,
+        Rule::muddle_cmd => parse_muddle_command(args, trace_start_ts)?,
         x => unreachable!("Rule::{x:?}"),
     })
 }
@@ -144,6 +147,23 @@ pub(super) fn parse_remove_command(mut args: Pairs<Rule>, trace_start_ts: i64) -
     })
 }
 
+pub(super) fn parse_muddle_command(mut args: Pairs<Rule>, trace_start_ts: i64) -> anyhow::Result<Command> {
+    let mut defined_vars = HashSet::new();
+    // unwraps are safe, remove always takes 1-2 args
+    let (trace_selector, targets) = if args.peek().unwrap().as_rule() == Rule::resource_path {
+        (TraceSelector::All, parse_resource_path(args.next().unwrap(), &defined_vars)?)
+    } else {
+        (
+            parse_trace_selector(args.next().unwrap(), trace_start_ts, &mut defined_vars)?,
+            parse_resource_path(args.next().unwrap(), &defined_vars)?,
+        )
+    };
+
+    Ok(Command {
+        trace_selector,
+        action: CommandAction::Muddle(targets),
+    })
+}
 pub(super) fn parse_trace_selector(
     sel: Pair<Rule>,
     trace_start_ts: i64,
