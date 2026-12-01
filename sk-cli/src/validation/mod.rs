@@ -126,6 +126,19 @@ pub(super) fn write_summary(
 
     Ok(())
 }
+const PST_KEYWORD: &str = "@pst";
+pub(super) fn expand_pod_spec_template(input: &str, gvk: &GVK, config: &TracerConfig) -> Vec<String> {
+    if !input.contains(PST_KEYWORD) {
+        return vec![input.into()];
+    }
+
+    config
+        .pod_spec_template_paths(gvk)
+        .unwrap_or_default()
+        .iter()
+        .map(|path| input.replace(PST_KEYWORD, path).replace("//", "/"))
+        .collect()
+}
 
 #[cfg(test)]
 pub mod tests;
