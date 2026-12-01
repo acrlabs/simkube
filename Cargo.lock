@@ -4102,6 +4102,7 @@ dependencies = [
  "sk-core",
  "sk-testutils",
  "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]

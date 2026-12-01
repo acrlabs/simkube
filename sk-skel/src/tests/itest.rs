@@ -513,11 +513,13 @@ use super::*;
         deleted_objs: vec![],
     },
 )]
-fn test_remove_command(#[case] cmd_str: &str, #[case] evt: TraceEvent, #[case] expected: TraceEvent) {
-    let mut skel = SkelParser::parse(Rule::skel, &cmd_str).unwrap();
-    let cmd = parse_command(skel.next().unwrap(), 1234).unwrap();
-    let res = process_event(&[cmd], &evt).unwrap();
+#[tokio::test]
+async fn test_remove_command(#[case] cmd_str: &str, #[case] evt: TraceEvent, #[case] expected: TraceEvent) {
+    let test_trace = Trace::new_with_events(vec![evt]);
+    let counter = Arc::new(AtomicUsize::new(0));
+    let res = apply_skel(&test_trace, cmd_str, Some(counter.clone())).await.unwrap().events[0].clone();
     assert_eq!(res, expected);
+    assert_eq!(counter.load(Ordering::Relaxed), 1)
 }
 
 // We don't need to test all the same "match" selectors here, because most of these are covered by
