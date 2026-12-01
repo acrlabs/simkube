@@ -1,5 +1,7 @@
+use json_patch_ext::PointerBuf;
 use sk_core::prelude::*;
 
+use crate::validation::expand_pod_spec_template;
 use crate::validation::validator::{
     Diagnostic,
     Validator,
@@ -20,7 +22,12 @@ remove(@pst.nodeSelector."simkube.io/...");
 remove($x := @pst.tolerations[*] | $x.key == "simkube.io/...", $x);
 "#;
 
-const PST_OBJECT_PATHS: &[&str] = &["/metadata/annotations", "/metadata/labels", "/spec/nodeSelector"];
+const PST_OBJECT_PATHS: &[&str] = &[
+    "@pst/metadata/annotations",
+    "@pst/metadata/labels",
+    "@pst/spec/nodeSelector",
+    "@pst/spec/tolerations/*/key",
+];
 
 #[derive(Default)]
 pub struct SimkubeLabels {}
@@ -30,40 +37,20 @@ impl Diagnostic for SimkubeLabels {
         let mut indices = Vec::new();
         for (i, obj) in event.applied_objs.iter().enumerate() {
             let gvk = GVK::from_dynamic_obj(obj)?;
-            let mut matches = obj.labels().keys().any(|k| k.starts_with("simkube.io"))
-                || obj.annotations().keys().any(|k| k.starts_with("simkube.io"));
-
-            if !matches && let Some(pod_spec_template_paths) = config.pod_spec_template_paths(&gvk) {
-                for pod_spec_template_path in pod_spec_template_paths {
-                    for subpath in PST_OBJECT_PATHS {
-                        let ptr_str = format!("{pod_spec_template_path}{subpath}");
-                        if let Some(node_sel) = obj.data.pointer(&ptr_str)
-                            && node_sel
-                                .as_object()
-                                .expect("{subpath} should be an object")
+            let matches = obj.labels().keys().any(|k| k.starts_with("simkube.io"))
+                || obj.annotations().keys().any(|k| k.starts_with("simkube.io"))
+                || PST_OBJECT_PATHS
+                    .iter()
+                    .flat_map(|p| expand_pod_spec_template(p, &gvk, config))
+                    .map(|p| PointerBuf::parse(p).unwrap())
+                    .any(|p| {
+                        json_patch_ext::matches(&p, &obj.data).iter().any(|(_, v)| {
+                            v.as_object()
+                                .expect("{p} should be an object")
                                 .keys()
                                 .any(|k| k.starts_with("simkube.io"))
-                        {
-                            matches = true;
-                            break;
-                        }
-                    }
-
-                    let tolerations_pointer = format!("{pod_spec_template_path}/spec/tolerations");
-                    if let Some(tolerations) = obj.data.pointer(&tolerations_pointer)
-                        && tolerations.as_array().expect("tolerations should be an array").iter().any(|t| {
-                            t.get("key")
-                                .unwrap_or_default()
-                                .as_str()
-                                .expect("toleration key should be a string")
-                                .starts_with("simkube.io")
                         })
-                    {
-                        matches = true;
-                    }
-                }
-            }
-
+                    });
             if matches {
                 indices.push(i);
             }
