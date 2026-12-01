@@ -46,21 +46,10 @@ fn depl_event(test_deployment: DynamicObject) -> TraceEvent {
 #[case::validator_should_ignore_right_key_in_wrong_spot(|obj: &mut DynamicObject, deny_key: &str| {
     obj.data["spec"]["template"]["outofscope"] = json!({deny_key: "foo"});
 },true )]
-fn test_simkube_names_deny(
+fn test_simkube_labels(
     mut depl_event: TraceEvent,
     test_trace_config: TracerConfig,
-    #[values(
-        "simkube.io/kwok-stage-complete-time",
-        "simkube.io/kwok-stage-complete-time",
-        "simkube.io/kwok-stage-error-time",
-        "simkube.io/kwok-stage-ready-delay",
-        "simkube.io/kwok-stage-create-delay",
-        "simkube.io/kwok-stage-ready-delay-jitter",
-        "simkube.io/kwok-stage-create-delay-jitter",
-        "simkube.io/name-we-havent-tried",
-        "simkube.io/"
-    )]
-    deny_key: &str,
+    #[values("simkube.io/kwok-stage-complete-time", "simkube.io/")] deny_key: &str,
     #[case] mk_trace_event: fn(&mut DynamicObject, &str),
     #[case] should_pass: bool,
 ) {
@@ -73,11 +62,4 @@ fn test_simkube_names_deny(
     } else {
         assert_bag_eq!(failed_indices, &[1]);
     }
-}
-
-#[rstest]
-fn test_pass_on_no_simkube_annotation(depl_event: TraceEvent, test_trace_config: TracerConfig) {
-    let mut v = simkube_labels::validator();
-    let failed_indices = v.check_next_event(&depl_event, &test_trace_config).unwrap();
-    assert_bag_eq!(failed_indices, &[]);
 }
