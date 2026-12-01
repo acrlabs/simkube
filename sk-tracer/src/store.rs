@@ -105,17 +105,7 @@ impl TraceStore {
             }
 
             // process event with skel commands
-            let transformed_evt;
-            let evt = if !parsed_commands.is_empty() {
-                let mut current = evt.clone();
-                for cmd in &parsed_commands {
-                    current = process_event(cmd, current)?;
-                }
-                transformed_evt = current;
-                &transformed_evt
-            } else {
-                evt
-            };
+            let evt = if !parsed_commands.is_empty() { &process_event(&parsed_commands, evt)? } else { evt };
 
             let mut filtered_applied_objs = vec![];
             let mut filtered_deleted_objs = vec![];
