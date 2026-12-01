@@ -1,4 +1,5 @@
 mod missing_resources_test;
+mod simkube_labels_test;
 mod status_field_populated_test;
 mod validate_all_test;
 
