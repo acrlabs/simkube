@@ -91,6 +91,7 @@ impl ValidationStore {
         store.register(missing_resources::secret_volume_validator());
         store.register(missing_resources::configmap_volume_validator());
         store.register(simkube_labels::validator());
+        store.register(job_uid::validator());
 
         store
     }
