@@ -1,3 +1,4 @@
+use json_patch_ext::escape;
 use sk_core::prelude::*;
 
 use crate::validation::expand_pod_spec_template;
@@ -28,23 +29,28 @@ pub struct JobUID {}
 
 // note ~1 because /'s must be escaped
 const BAD_LABELS: &[&str] =
-    &["batch.kubernetes.io~1controller-uid", "batch.kubernetes.io~1job-name", "controller-uid", "job-name"];
+    &["batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name", "controller-uid", "job-name"];
 impl Diagnostic for JobUID {
     fn check_next_event(&mut self, event: &TraceEvent, config: &TracerConfig) -> anyhow::Result<Vec<usize>> {
         let mut indices = Vec::new();
         for (i, obj) in event.applied_objs.iter().enumerate() {
             let gvk = GVK::from_dynamic_obj(obj)?;
+            if gvk.kind == JOB_GVK.kind {
+                // search in labels directly since we can do that
+                let mut matches = BAD_LABELS.iter().any(|&k| obj.labels().contains_key(k));
 
-            let mut search_paths = vec!["@pst/selector".to_string()];
-            let labels = BAD_LABELS.iter().map(|label| format!("@pst/labels/{label}"));
-            search_paths.extend(labels);
-            let matches = BAD_LABELS.iter().any(|&k| obj.labels().contains_key(k))
-                || search_paths
-                    .iter()
-                    .flat_map(|p| expand_pod_spec_template(p, &gvk, config))
-                    .any(|p| obj.data.pointer(&p).is_some());
-            if matches {
-                indices.push(i);
+                // search everywhere else
+                let mut search_paths = vec!["/spec/selector".to_string()];
+                search_paths.extend(BAD_LABELS.iter().map(|label| format!("@pst/metadata/labels/{}", escape(label))));
+                matches = matches
+                    || search_paths
+                        .iter()
+                        .flat_map(|p| expand_pod_spec_template(p, &gvk, config))
+                        .any(|p| obj.data.pointer(&p).is_some());
+
+                if matches {
+                    indices.push(i);
+                }
             }
         }
 
