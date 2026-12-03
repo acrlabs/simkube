@@ -1,5 +1,9 @@
 mod errors;
 
+use std::net::{
+    IpAddr,
+    Ipv4Addr,
+};
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -83,8 +87,11 @@ async fn run(args: Options) -> EmptyResult {
     let client = Client::try_default().await.expect("failed to create kube client");
     let manager = TraceManager::start(client, config).await?;
     let store = manager.get_store();
-
-    let rkt_config = rocket::Config { port: args.server_port, ..Default::default() };
+    let rkt_config = rocket::Config {
+        address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        port: args.server_port,
+        ..Default::default()
+    };
     let server = rocket::custom(&rkt_config).mount("/", rocket::routes![export]).manage(store);
 
     server.launch().await?;
