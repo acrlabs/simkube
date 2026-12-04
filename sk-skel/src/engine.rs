@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use anyhow::bail;
 use json_patch_ext::Index;
 use json_patch_ext::prelude::*;
@@ -5,6 +7,7 @@ use metrics::counter;
 use regex::Regex;
 use serde_json::Value;
 use sk_core::prelude::*;
+use sk_core::trace::config::TracerConfig;
 
 use crate::ast::{
     Command,
@@ -55,22 +58,23 @@ pub fn process_event(cmds: &[Command], evt: &TraceEvent) -> anyhow::Result<Trace
 fn process_object_record(cmd: &Command, obj: &mut TraceObject, evt_ts: i64) -> EmptyResult {
     let mut ctx = MatchContext::new(obj);
     let matched_counter = counter!(EVENT_MATCHED_COUNTER);
-    if trace_matches(&cmd.trace_selector, evt_ts, &mut ctx)? {
+    if trace_matches(&cmd.trace_selector, &obj_gvk, evt_ts, config, &mut ctx.borrow_mut())? {
         matched_counter.increment(1);
         match &cmd.action {
-            CommandAction::Modify(target_path, asigned_value) => {
-                process_modify_event_obj(&mut ctx, target_path, asigned_value)?
-            },
-            CommandAction::Remove(target_path) => process_remove_event_obj(&mut ctx, target_path)?,
-            // If the trace selector matches we can just null out the object no need to do anything
             CommandAction::Delete => *obj = Value::Null,
+            CommandAction::Modify(target_path, assigned_value) => {
+                for p in expand_pod_spec_template(target_path, &obj_gvk, config) {
+                    process_modify_event_obj(&mut ctx.borrow_mut(), &p, assigned_value)?;
+                }
+            },
+            CommandAction::Remove(target_path) => process_remove_event_obj(&mut ctx.borrow_mut(), target_path)?,
         }
     }
 
     Ok(())
 }
 
-pub(super) fn process_modify_event_obj<'a>(ctx: &'a mut MatchContext<'a>, ptr_str: &str, rhs: &Rhs) -> EmptyResult {
+pub(super) fn process_modify_event_obj<'a>(ctx: &mut MatchContext<'a>, ptr_str: &str, rhs: &Rhs) -> EmptyResult {
     let modified_counter = counter!(RESOURCE_MODIFIED_COUNTER);
     let values = rhs_to_values(rhs, ctx)?;
     if values.len() != 1 {
@@ -99,7 +103,7 @@ pub(super) fn process_modify_event_obj<'a>(ctx: &'a mut MatchContext<'a>, ptr_st
     Ok(())
 }
 
-pub(super) fn process_remove_event_obj<'a>(ctx: &'a mut MatchContext<'a>, ptr_str: &str) -> EmptyResult {
+pub(super) fn process_remove_event_obj<'a>(ctx: &mut MatchContext<'a>, ptr_str: &str) -> EmptyResult {
     let modified_counter = counter!(RESOURCE_MODIFIED_COUNTER);
     let reified_ptrs = reify_pointers(ptr_str, ctx)?;
     remove_all_pointers(ctx.obj, &reified_ptrs)?;
@@ -109,7 +113,9 @@ pub(super) fn process_remove_event_obj<'a>(ctx: &'a mut MatchContext<'a>, ptr_st
 
 pub(super) fn trace_matches(
     trace_selector: &TraceSelector,
+    obj_gvk: &GVK,
     evt_ts: i64,
+    config: &TracerConfig,
     ctx: &mut MatchContext,
 ) -> anyhow::Result<bool> {
     match trace_selector {
@@ -119,7 +125,12 @@ pub(super) fn trace_matches(
                 if !match cond {
                     Conditional::Time { op, ts } => time_conditional_matches(evt_ts, *op, *ts),
                     Conditional::Resource { ptr, op, rhs, var } => {
-                        resource_conditional_matches(ptr, *op, rhs, var, ctx)?
+                        // if any pod spec template field matches, we consider this a match
+                        let mut matches = false;
+                        for p in expand_pod_spec_template(ptr, obj_gvk, config) {
+                            matches |= resource_conditional_matches(&p, *op, rhs, var, ctx)?;
+                        }
+                        matches
                     },
                 } {
                     return Ok(false);
@@ -211,6 +222,7 @@ pub(super) fn resource_conditional_matches(
     maybe_var: &Option<VarDef>,
     ctx: &mut MatchContext, // output parameter
 ) -> anyhow::Result<bool> {
+    // N.B. At this point, we expect the @pst keyword to have already been expanded
     let lhs_selector = if let Some(var) = &maybe_var {
         // An undefined variable should have already been caught by the AST code, this unwrap is safe
         let replaced_selector_str = variable_substitution(lhs_selector_str, &var.name, &var.pointer).unwrap();
@@ -268,14 +280,25 @@ pub(super) fn resource_conditional_matches(
         Ok(false)
     }
 }
+
+pub(super) fn expand_pod_spec_template(input: &str, gvk: &GVK, config: &TracerConfig) -> Vec<String> {
+    if !input.contains(PST_KEYWORD) {
+        return vec![input.into()];
+    }
+
+    config
+        .pod_spec_template_paths(gvk)
+        .unwrap_or_default()
+        .iter()
+        .map(|path| input.replace(PST_KEYWORD, path).replace("//", "/"))
+        .collect()
+}
+
 /// Replaces all occurrences of variable_name with variable_pointer in input.
 /// Returns None if no variable_name present in input
 pub(super) fn variable_substitution(input: &str, variable_name: &str, variable_pointer: &str) -> Option<String> {
-    let mut replaced_ptr_str = input.to_string();
-    replaced_ptr_str = replaced_ptr_str.replace(variable_name, variable_pointer);
-
     // Vars might start or end with a slash, so remove any double-slashes
-    replaced_ptr_str = replaced_ptr_str.replace("//", "/");
+    let replaced_ptr_str = input.replace(variable_name, variable_pointer).replace("//", "/");
     (replaced_ptr_str != input).then_some(replaced_ptr_str)
 }
 
