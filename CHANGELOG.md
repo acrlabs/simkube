@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 
 Breaking changes are annotated with the ⚠️ symbol.
+## 2.7.2 - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Tracer listens on all interfaces instead of just localhost
+
 ## 2.7.1 - 2026-11-09
 
 ### 🐛 Bug Fixes
