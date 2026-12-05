@@ -14,6 +14,7 @@ use sk_core::k8s::{
 };
 use sk_core::prelude::*;
 use sk_skel::{
+    TraceEvalState,
     parse_skel_commands,
     process_event,
 };
@@ -95,6 +96,7 @@ impl TraceStore {
         let parsed_commands =
             if let Some(skel_str) = maybe_skel_str { parse_skel_commands(skel_str, start_ts)? } else { vec![] };
         let mut all_objects = HashSet::new();
+        let mut eval_state = TraceEvalState::new();
 
         for evt in self.events.iter() {
             // trace should be end-exclusive, so we use >= here: anything that is at the
@@ -104,8 +106,12 @@ impl TraceStore {
                 break;
             }
 
-            // process event with skel commands
-            let evt = if !parsed_commands.is_empty() { &process_event(&parsed_commands, evt)? } else { evt };
+            // process event with SKEL commands
+            let evt = if !parsed_commands.is_empty() {
+                &process_event(&parsed_commands, &mut eval_state, evt)?
+            } else {
+                evt
+            };
 
             let mut filtered_applied_objs = vec![];
             let mut filtered_deleted_objs = vec![];

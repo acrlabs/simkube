@@ -1,3 +1,8 @@
+use std::collections::{
+    HashMap,
+    HashSet,
+};
+
 use blackbox_metrics::{
     BlackboxRecorder,
     KeyExt,
@@ -23,8 +28,10 @@ use crate::ast::{
 };
 use crate::context::*;
 use crate::engine::{
+    MuddleState,
     process_event,
     process_modify_event_obj,
+    process_muddle_event_obj,
     process_remove_event_obj,
     reify_pointers,
     resource_conditional_matches,
@@ -53,6 +60,20 @@ fn test_obj() -> Value {
         },
     })
 }
+// Creates a version of muddle state where all generated names will be of the form
+// sk-muddled-test-name-{count} where count is the order the name was encountered first
+#[fixture]
+fn mock_muddle_state() -> MuddleState {
+    MuddleState {
+        mappings: HashMap::new(),
+        seen: HashSet::new(),
+        name_generator: Arc::new(|| {
+            names::Generator::new(&["test"], &["name"], names::Name::Plain)
+                .next()
+                .expect("Name iter inexaustable")
+        }),
+    }
+}
 
 fn ctx_with_x<'a>(obj: &'a mut Value) -> MatchContext<'a> {
     let mut ctx = MatchContext::new(obj);
@@ -78,6 +99,7 @@ fn test_process_event_deleted_obj(test_deployment: DynamicObject) {
             action: CommandAction::Delete,
             trace_selector: TraceSelector::All,
         }],
+        &mut TraceEvalState::default(),
         &evt,
     )
     .unwrap();
@@ -157,6 +179,33 @@ fn test_process_modify_event_obj_replace(mut test_obj: Value) {
                             {"name": "foo"},
                             {"image": "asdf:latest"},
                             {"name": "foo"},
+                        ],
+                    },
+                },
+            },
+        })
+    );
+    assert_some_eq_x!(metrics_recorder.get(&RESOURCE_MODIFIED_COUNTER.into_counter()), 2);
+}
+#[rstest]
+fn test_process_muddle_event_obj(mut test_obj: Value, mut mock_muddle_state: MuddleState) {
+    let mut ctx = ctx_with_x(&mut test_obj);
+    let metrics_recorder = BlackboxRecorder::default();
+    let res = metrics::with_local_recorder(&metrics_recorder, || {
+        process_muddle_event_obj(&mut ctx, &mut mock_muddle_state, "/$x/name")
+    });
+    assert_ok!(res);
+    assert_eq!(
+        test_obj,
+        json!({
+            "metadata": {"labels": {"foo": "bar"}},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"name": "sk-muddled-test-name"},
+                            {"image": "asdf:latest"},
+                            {"name": "sk-muddled-test-name-1"},
                         ],
                     },
                 },

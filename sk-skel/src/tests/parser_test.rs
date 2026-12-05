@@ -5,6 +5,7 @@ use super::*;
 #[rstest]
 #[case("# foo bar")]
 #[case("remove(status);")]
+#[case("muddle(metadata.name);")]
 #[case("remove(*, spec.template.spec);")]
 #[case("remove(spec.template.spec.nodeSelector.\"simkube.dev/foo\" == \"bar\", metadata.labels);")]
 #[case(
@@ -42,6 +43,7 @@ fn test_skel_should_parse(#[case] command: &str) {
 
 #[rstest]
 #[case("remove(status")]
+#[case("mudle(metadata.name);")]
 #[case("remove(* && status == \"foo\", metadata);")]
 #[case("remove(@status);")]
 #[case("remove(sta%tus);")]
