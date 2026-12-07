@@ -563,6 +563,31 @@ fn test_remove_command(#[case] cmd_str: &str, #[case] evt: TraceEvent, #[case] e
         deleted_objs: vec![],
     }],
 )]
+#[case::delete_some_event_objs_useless_var(
+    "delete($x := metadata.name | metadata.name == \"foo\");",
+    vec![TraceEvent{
+        ts: 1234,
+        applied_objs: vec![DynamicObject{
+            types: None,
+            metadata: metav1::ObjectMeta{ name: Some("foo".into()), ..Default::default()},
+            data: json!({}),
+        }, DynamicObject{
+            types: None,
+            metadata: metav1::ObjectMeta{ name: Some("bar".into()), ..Default::default()},
+            data: json!({}),
+        }],
+        deleted_objs: vec![],
+    }],
+    vec![TraceEvent{
+        ts: 1234,
+        applied_objs: vec![DynamicObject{
+            types: None,
+            metadata: metav1::ObjectMeta{ name: Some("bar".into()), ..Default::default()},
+            data: json!({}),
+        }],
+        deleted_objs: vec![],
+    }],
+)]
 fn test_delete_command(#[case] cmd_str: &str, #[case] evts: Vec<TraceEvent>, #[case] expected: Vec<TraceEvent>) {
     let trace = Trace::new_with_events(evts);
     let mut skel = SkelParser::parse(Rule::skel, &cmd_str).unwrap();

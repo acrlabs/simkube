@@ -212,8 +212,10 @@ pub(super) fn resource_conditional_matches(
     ctx: &mut MatchContext, // output parameter
 ) -> anyhow::Result<bool> {
     let lhs_selector = if let Some(var) = &maybe_var {
-        // An undefined variable should have already been caught by the AST code, this unwrap is safe
-        let replaced_selector_str = variable_substitution(lhs_selector_str, &var.name, &var.pointer).unwrap();
+        // An undefined variable should have already been caught by the AST code, we just need to
+        // check for an unused variable
+        let replaced_selector_str =
+            variable_substitution(lhs_selector_str, &var.name, &var.pointer).unwrap_or(lhs_selector_str.to_string());
         PointerBuf::parse(replaced_selector_str)?
     } else {
         PointerBuf::parse(lhs_selector_str)?

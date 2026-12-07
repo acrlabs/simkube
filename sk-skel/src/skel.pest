@@ -44,7 +44,7 @@ var = { "$" ~ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 //  - spec.template.spec.containers[34].image
 //  - spec.template.volumes[*]
 //
-// You can also include a variable in the path as follows:
+// You can also start the path with a variable as follows:
 //
 //  - $x.spec.nodeSelector
 
