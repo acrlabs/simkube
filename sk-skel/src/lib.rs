@@ -57,11 +57,7 @@ pub fn process_trace(
 }
 /// Parses the contents of a SKEL file into the SKEL AST and applies the commands to a trace;
 /// progress is communicated through the event counter.
-pub async fn apply_skel(
-    trace: &Trace,
-    skel_str: &str,
-    event_counter: Option<Arc<AtomicUsize>>,
-) -> anyhow::Result<Trace> {
+pub fn apply_skel(trace: &Trace, skel_str: &str, event_counter: Option<Arc<AtomicUsize>>) -> anyhow::Result<Trace> {
     let parsed_commands = parse_skel_commands(skel_str, trace.start_ts().unwrap_or_default())?;
     let new_events = process_trace(trace, &parsed_commands, event_counter)?;
     let new_trace = Trace {
