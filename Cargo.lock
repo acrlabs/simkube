@@ -4096,7 +4096,6 @@ dependencies = [
  "metrics",
  "pest",
  "pest_derive",
- "regex",
  "rstest",
  "serde_json",
  "sk-core",

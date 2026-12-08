@@ -15,7 +15,6 @@ json-patch-ext = { workspace = true }
 metrics = { workspace = true }
 pest = { workspace = true }
 pest_derive = { workspace = true }
-regex = { workspace = true }
 serde_json = { workspace = true }
 sk-core = { workspace = true }
 thiserror = { workspace = true }
