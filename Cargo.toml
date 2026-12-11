@@ -91,6 +91,7 @@ rstest = "0.26.1"
 rstest-log = "0.2.0"
 test-log = { version = "0.2.18", features = ["trace"] }
 tracing-test = "0.2.5"
+criterion = "0.8.2"
 
 [workspace.dependencies.kube]
 # tied to version of k8s-openapi

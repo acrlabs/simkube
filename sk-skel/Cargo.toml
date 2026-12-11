@@ -9,6 +9,12 @@ readme.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[[bench]]
+name="skel-bench"
+harness=false
+[lib]
+bench=false
+
 [dependencies]
 anyhow = { workspace = true }
 json-patch-ext = { workspace = true }
@@ -23,6 +29,7 @@ thiserror = { workspace = true }
 [dev-dependencies]
 assertables = { workspace = true }
 blackbox-metrics = { workspace = true }
+criterion = { workspace = true }
 kube = { workspace = true }
 rstest = { workspace = true }
 sk-testutils = { workspace = true }
