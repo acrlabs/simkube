@@ -2,7 +2,6 @@ use anyhow::bail;
 use json_patch_ext::Index;
 use json_patch_ext::prelude::*;
 use metrics::counter;
-use regex::Regex;
 use serde_json::Value;
 use sk_core::prelude::*;
 
@@ -212,13 +211,19 @@ pub(super) fn resource_conditional_matches(
     ctx: &mut MatchContext, // output parameter
 ) -> anyhow::Result<bool> {
     let lhs_selector = if let Some(var) = &maybe_var {
-        // An undefined variable should have already been caught by the AST code, this unwrap is safe
-        let replaced_selector_str = variable_substitution(lhs_selector_str, &var.name, &var.pointer).unwrap();
+        // note: this substitute is a bit overkill, the string always starts with the variable
+        let replaced_selector_str =
+            variable_substitution(lhs_selector_str, &var.name, &var.pointer).unwrap_or(lhs_selector_str.to_string());
         PointerBuf::parse(replaced_selector_str)?
     } else {
         PointerBuf::parse(lhs_selector_str)?
     };
 
+    // this is ugly to do here but were trying to avoid doing extra work in the loop
+    let var_token_count = maybe_var
+        .as_ref()
+        .map(|v| PointerBuf::parse(&v.pointer).map(|p| p.count()))
+        .transpose()?;
     let mut ctx_entry = MatchContextEntry::new();
     let mut match_found = false;
 
@@ -240,17 +245,8 @@ pub(super) fn resource_conditional_matches(
         // ..... it kinda seems like this is the wrong way to do it, but I can't boolean logic.
         if op == TestOperation::Exists || op == TestOperation::NotExists || lhs_op_rhs(lhs, op, rhs, ctx)? {
             match_found = true;
-            if let Some(var) = &maybe_var {
-                let var_ptr_regex = Regex::new(&("^(".to_string() + &var.pointer.clone().replace("*", r"\d+") + ")"))?;
-                // These unwraps _should_ be safe, since we already know that a match exists by
-                // virtue of the fact that we're here visiting this field
-                let var_ptr = var_ptr_regex
-                    .captures(lhs_ptr.as_str())
-                    .unwrap()
-                    .get(1)
-                    .unwrap()
-                    .as_str()
-                    .to_string();
+            if let Some(length) = var_token_count {
+                let var_ptr = lhs_ptr.get(0..length).expect("pointer is never null").to_string();
                 let var_value = matches(&PointerBuf::parse(&var_ptr)?, ctx.obj).first().unwrap().1.clone();
                 ctx_entry.insert(var_ptr, var_value);
             }
